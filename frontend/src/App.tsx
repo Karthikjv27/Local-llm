@@ -5,6 +5,7 @@ import { ChatView } from './components/ChatView'
 import { Composer } from './components/Composer'
 import { ModelPicker } from './components/ModelPicker'
 import { Sidebar } from './components/Sidebar'
+import { Button } from './ui/Button'
 import { useChatStream } from './hooks/useChatStream'
 
 const PREFERRED_MODEL = 'qwen2.5-coder:3b'
@@ -16,6 +17,7 @@ export default function App() {
   const [detail, setDetail] = useState<ChatDetail | null>(null)
   const [query, setQuery] = useState('')
   const [banner, setBanner] = useState<string | null>(null)
+  const [chatsOpen, setChatsOpen] = useState(false)
 
   const { streaming, text, error, send, regenerate, stop, dismissError } = useChatStream()
 
@@ -200,21 +202,41 @@ export default function App() {
   const problem = banner ?? error
 
   return (
-    <div className="flex h-full min-h-0 bg-paper text-ink">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-paper text-ink md:flex-row">
+      {chatsOpen && (
+        <button
+          type="button"
+          aria-label="Close conversations"
+          onClick={() => setChatsOpen(false)}
+          className="fixed inset-0 z-20 bg-ink/20 md:hidden"
+        />
+      )}
+
       <Sidebar
         chats={chats}
         activeId={activeId}
+        open={chatsOpen}
         query={query}
         onQueryChange={setQuery}
-        onSelect={openChat}
-        onNew={startChat}
+        onSelect={(id) => {
+          setChatsOpen(false)
+          void openChat(id)
+        }}
+        onNew={() => {
+          setChatsOpen(false)
+          void startChat()
+        }}
         onDelete={removeChat}
+        onClose={() => setChatsOpen(false)}
       />
 
-      <main className="flex min-w-0 flex-1 flex-col">
-        <header className="border-b border-rule px-8 py-5">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="border-b border-rule px-5 py-4 sm:px-8 sm:py-5">
           <div className="mx-auto flex max-w-6xl flex-wrap items-end justify-between gap-x-6 gap-y-3">
             <div className="min-w-0">
+              <Button variant="outline" size="sm" className="mb-3 md:hidden" onClick={() => setChatsOpen(true)}>
+                Chats
+              </Button>
               <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-accent">Conversation</p>
               <h2 className="mt-1 truncate text-[20px] font-bold leading-tight tracking-[-0.02em]">
                 {detail?.title ?? 'No conversation open'}
@@ -238,7 +260,10 @@ export default function App() {
         </header>
 
         {problem && (
-          <div role="alert" className="flex items-start justify-between gap-4 border-b border-accent bg-mist px-8 py-2.5">
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-4 border-b border-accent bg-mist px-5 py-2.5 sm:px-8"
+          >
             <span className="min-w-0 break-words text-[12px] leading-relaxed text-accent">{problem}</span>
             <button
               type="button"

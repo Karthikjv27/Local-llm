@@ -6,20 +6,46 @@ import { TextInput } from '../ui/TextInput'
 interface SidebarProps {
   chats: ChatSummary[]
   activeId: string | null
+  open: boolean
   query: string
   onQueryChange: (query: string) => void
   onSelect: (id: string) => void
   onNew: () => void
   onDelete: (id: string) => void
+  onClose: () => void
 }
 
-export function Sidebar({ chats, activeId, query, onQueryChange, onSelect, onNew, onDelete }: SidebarProps) {
+export function Sidebar({
+  chats,
+  activeId,
+  open,
+  query,
+  onQueryChange,
+  onSelect,
+  onNew,
+  onDelete,
+  onClose,
+}: SidebarProps) {
   return (
-    <aside className="flex w-[19rem] shrink-0 flex-col border-r border-rule bg-paper">
+    <aside
+      className={`${
+        open ? 'flex' : 'hidden'
+      } fixed inset-y-0 left-0 z-30 w-[85%] max-w-[19rem] flex-col border-r border-rule bg-paper md:static md:z-auto md:flex md:w-[19rem] md:max-w-none md:shrink-0`}
+    >
       <header className="border-b border-rule px-6 pb-5 pt-6">
         <div className="flex items-baseline justify-between">
           <h1 className="text-[22px] font-bold leading-none tracking-[-0.03em]">LOCIE</h1>
-          <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-accent">Local</span>
+          <span className="flex items-baseline gap-3">
+            <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-accent">Local</span>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close conversations"
+              className="-my-2 flex h-7 w-7 items-center justify-center text-[13px] leading-none text-muted transition-colors hover:text-ink md:hidden"
+            >
+              ✕
+            </button>
+          </span>
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-muted">Local models. Local conversations.</p>
         <Button className="mt-4 w-full" onClick={onNew}>

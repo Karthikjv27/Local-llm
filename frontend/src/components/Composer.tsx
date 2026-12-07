@@ -21,10 +21,10 @@ export function Composer({ disabled, streaming, onSend, onStop }: ComposerProps)
   }
 
   return (
-    <div className="border-t border-rule bg-paper px-8 py-4">
+    <div className="border-t border-rule bg-paper px-5 py-4 sm:px-8">
       <div className="mx-auto w-full max-w-6xl">
         <div className="grid grid-cols-12 items-end gap-3">
-          <div className="col-span-12 sm:col-span-9">
+          <div className="col-span-9">
             <label htmlFor="composer" className="sr-only">
               Message
             </label>
@@ -45,7 +45,7 @@ export function Composer({ disabled, streaming, onSend, onStop }: ComposerProps)
             />
           </div>
 
-          <div className="col-span-12 sm:col-span-3">
+          <div className="col-span-3">
             {streaming ? (
               <Button variant="outline" onClick={onStop} className="w-full">
                 Stop

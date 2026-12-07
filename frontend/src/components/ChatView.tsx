@@ -22,7 +22,7 @@ export function ChatView({ detail, streaming, streamText, onStart, onRegenerate 
   if (!detail) {
     return (
       <div className="flex min-h-0 flex-1 items-center overflow-y-auto">
-        <div className="mx-auto w-full max-w-6xl px-8 py-16">
+        <div className="mx-auto w-full max-w-6xl px-5 py-10 sm:px-8 sm:py-16">
           <div className="grid grid-cols-12 gap-x-6 gap-y-6 border-t border-rule pt-8">
             <p className="col-span-12 text-[10px] font-medium uppercase tracking-[0.18em] text-accent md:col-span-2">
               Empty
@@ -49,7 +49,7 @@ export function ChatView({ detail, streaming, streamText, onStart, onRegenerate 
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-6xl px-8">
+      <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
         {detail.messages.length === 0 && !streaming && (
           <p className="border-t border-rule py-10 text-[13px] leading-relaxed text-muted">
             This conversation is empty. Write the first message below.
