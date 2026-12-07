@@ -33,7 +33,7 @@ class ChatServiceTest {
     private final ToolCallService toolCalls = mock(ToolCallService.class);
     private final RagService rag = mock(RagService.class);
     private final ChatService service = new ChatService(
-            chats, messages, llm, activeStreams, toolRunner, toolCalls, rag, 4096, 40);
+            chats, messages, llm, activeStreams, toolRunner, toolCalls, rag, 4096, 40, false);
 
     private final Chat chat = new Chat();
 

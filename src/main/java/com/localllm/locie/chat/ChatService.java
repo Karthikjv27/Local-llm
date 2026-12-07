@@ -43,12 +43,14 @@ public class ChatService {
     private final RagService rag;
     private final int contextTokens;
     private final int historyLimit;
+    private final boolean toolsEnabled;
 
     public ChatService(ChatRepository chats, MessageRepository messages, LlmProvider llm,
                        ActiveStreams activeStreams, ToolRunner toolRunner, ToolCallService toolCalls,
                        RagService rag,
                        @Value("${locie.chat.context-tokens:4096}") int contextTokens,
-                       @Value("${locie.chat.history-limit:40}") int historyLimit) {
+                       @Value("${locie.chat.history-limit:40}") int historyLimit,
+                       @Value("${locie.chat.tools-enabled:false}") boolean toolsEnabled) {
         this.chats = chats;
         this.messages = messages;
         this.llm = llm;
@@ -58,6 +60,16 @@ public class ChatService {
         this.rag = rag;
         this.contextTokens = contextTokens;
         this.historyLimit = historyLimit;
+        this.toolsEnabled = toolsEnabled;
+    }
+
+    /**
+     * The run_command tool is only usable with an approval UI, which this build does not ship.
+     * Offering it anyway makes models without tool support fail (Ollama answers 400) and coder
+     * models answer with raw tool-call JSON, so replies only offer tools when a build asks for it.
+     */
+    private List<LlmProvider.Tool> offeredTools() {
+        return toolsEnabled ? toolRunner.tools() : List.of();
     }
 
     @Transactional(readOnly = true)
@@ -135,7 +147,7 @@ public class ChatService {
         }
 
         Retrieval retrieval = withRetrieval(contextWindow(chat).prompt(), content);
-        return stream(chat, model, retrieval.prompt(), retrieval.sources(), toolRunner.tools());
+        return stream(chat, model, retrieval.prompt(), retrieval.sources(), offeredTools());
     }
 
     /**
@@ -168,7 +180,7 @@ public class ChatService {
         // The remaining message is the prompt being regenerated; retrieval uses it as the query.
         String question = history.get(index).getContent();
         Retrieval retrieval = withRetrieval(contextWindow(chat).prompt(), question);
-        return stream(chat, chat.getModel(), retrieval.prompt(), retrieval.sources(), toolRunner.tools());
+        return stream(chat, chat.getModel(), retrieval.prompt(), retrieval.sources(), offeredTools());
     }
 
     /** Signals the reply currently streaming in this chat to stop; false when nothing is running. */
