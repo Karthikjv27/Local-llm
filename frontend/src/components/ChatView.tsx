@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react'
 import type { ChatDetail } from '../api/types'
+import { Button } from '../ui/Button'
 import { MarkdownText } from './MarkdownText'
-import { MessageBubble } from './MessageBubble'
-import { ToolCallCard } from './ToolCallCard'
+import { MessageRow } from './MessageRow'
 
 interface ChatViewProps {
   detail: ChatDetail | null
@@ -10,25 +10,9 @@ interface ChatViewProps {
   streamText: string
   onStart: () => void
   onRegenerate: () => void
-  onTruncate: (messageId: string) => void
-  onApproveTool: (id: string) => void
-  onDenyTool: (id: string) => void
-  onContinueTool: (id: string) => void
-  toolBusy: boolean
 }
 
-export function ChatView({
-  detail,
-  streaming,
-  streamText,
-  onStart,
-  onRegenerate,
-  onTruncate,
-  onApproveTool,
-  onDenyTool,
-  onContinueTool,
-  toolBusy,
-}: ChatViewProps) {
+export function ChatView({ detail, streaming, streamText, onStart, onRegenerate }: ChatViewProps) {
   const bottom = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -37,18 +21,26 @@ export function ChatView({
 
   if (!detail) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-        <p className="text-sm text-zinc-400">No chat selected</p>
-        <p className="max-w-sm text-xs text-zinc-600">
-          Start a new chat to talk to one of your local Ollama models. Every conversation is saved.
-        </p>
-        <button
-          type="button"
-          onClick={onStart}
-          className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-500"
-        >
-          New chat
-        </button>
+      <div className="flex min-h-0 flex-1 items-center overflow-y-auto">
+        <div className="mx-auto w-full max-w-6xl px-8 py-16">
+          <div className="grid grid-cols-12 gap-x-6 gap-y-6 border-t border-rule pt-8">
+            <p className="col-span-12 text-[10px] font-medium uppercase tracking-[0.18em] text-accent md:col-span-2">
+              Empty
+            </p>
+            <div className="col-span-12 md:col-span-8">
+              <h2 className="max-w-xl text-[clamp(2rem,4vw,3.25rem)] font-bold leading-[1.05] tracking-[-0.03em]">
+                No conversation open.
+              </h2>
+              <p className="mt-5 max-w-md text-[15px] leading-relaxed text-muted">
+                Choose a conversation on the left, or start a new one. Replies stream token by token from a model
+                running on this machine.
+              </p>
+              <Button className="mt-7" onClick={onStart}>
+                Start a conversation
+              </Button>
+            </div>
+          </div>
+        </div>
       </div>
     )
   }
@@ -56,48 +48,39 @@ export function ChatView({
   const lastIndex = detail.messages.length - 1
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-      <div className="mx-auto flex max-w-4xl flex-col gap-3">
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-6xl px-8">
         {detail.messages.length === 0 && !streaming && (
-          <p className="py-10 text-center text-xs text-zinc-600">
-            This chat is empty — send the first message below.
+          <p className="border-t border-rule py-10 text-[13px] leading-relaxed text-muted">
+            This conversation is empty. Write the first message below.
           </p>
         )}
 
         {detail.messages.map((message, index) => (
-          <MessageBubble
+          <MessageRow
             key={message.id}
             message={message}
             canRegenerate={!streaming && message.role === 'ASSISTANT' && index === lastIndex}
             onRegenerate={onRegenerate}
-            onTruncate={streaming ? undefined : () => onTruncate(message.id)}
           />
         ))}
 
         {streaming && (
-          <div className="flex justify-start">
-            <div className="max-w-[46rem] rounded-lg bg-zinc-900 px-3.5 py-2.5 ring-1 ring-zinc-800">
-              {streamText ? <MarkdownText text={streamText} /> : <p className="text-sm text-zinc-500">thinking…</p>}
+          <article className="grid grid-cols-12 gap-x-6 gap-y-2 border-t border-rule py-6">
+            <div className="col-span-12 sm:col-span-2">
+              <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-accent">Locie</p>
+              <p className="mt-1 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted">
+                <span aria-hidden className="h-1.5 w-1.5 bg-accent motion-safe:animate-pulse" />
+                generating
+              </p>
             </div>
-          </div>
+            <div className="col-span-12 min-w-0 sm:col-span-8">
+              {streamText ? <MarkdownText text={streamText} /> : <p className="text-[15px] text-muted">Thinking…</p>}
+            </div>
+          </article>
         )}
 
-        {detail.toolCalls.length > 0 && (
-          <div className="mt-1 flex flex-col gap-2">
-            {detail.toolCalls.map((call) => (
-              <ToolCallCard
-                key={call.id}
-                call={call}
-                busy={toolBusy || streaming}
-                onApprove={onApproveTool}
-                onDeny={onDenyTool}
-                onContinue={onContinueTool}
-              />
-            ))}
-          </div>
-        )}
-
-        <div ref={bottom} />
+        <div ref={bottom} className="h-6" />
       </div>
     </div>
   )

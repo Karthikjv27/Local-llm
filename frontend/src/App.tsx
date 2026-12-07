@@ -1,32 +1,23 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api/client'
-import type { ChatDetail, ChatStats, ChatSummary, ModelView } from './api/types'
+import type { ChatDetail, ChatSummary, ModelView } from './api/types'
 import { ChatView } from './components/ChatView'
 import { Composer } from './components/Composer'
-import { ContextMeter } from './components/ContextMeter'
 import { ModelPicker } from './components/ModelPicker'
-import { RightRail } from './components/RightRail'
 import { Sidebar } from './components/Sidebar'
 import { useChatStream } from './hooks/useChatStream'
-import { useMetrics } from './hooks/useMetrics'
 
 const PREFERRED_MODEL = 'qwen2.5-coder:3b'
-const MODELS_REFRESH_MS = 10_000
 
 export default function App() {
   const [chats, setChats] = useState<ChatSummary[]>([])
   const [models, setModels] = useState<ModelView[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [detail, setDetail] = useState<ChatDetail | null>(null)
-  const [stats, setStats] = useState<ChatStats | null>(null)
   const [query, setQuery] = useState('')
-  const [showArchived, setShowArchived] = useState(false)
   const [banner, setBanner] = useState<string | null>(null)
-  const [showMetrics, setShowMetrics] = useState(true)
 
-  const { streaming, text, error, send, regenerate, continueAfter, stop, dismissError } = useChatStream()
-  const { metrics, history } = useMetrics()
-  const [toolBusy, setToolBusy] = useState(false)
+  const { streaming, text, error, send, regenerate, stop, dismissError } = useChatStream()
 
   const loadModels = useCallback(async () => {
     try {
@@ -36,61 +27,46 @@ export default function App() {
     }
   }, [])
 
-  const loadChats = useCallback(async (search: string, archived: boolean) => {
+  const loadChats = useCallback(async (search: string) => {
     try {
-      setChats(await api.chats(search, archived))
+      setChats(await api.chats(search))
     } catch (cause) {
       setBanner(cause instanceof Error ? cause.message : 'Could not load chats')
     }
   }, [])
 
-  const refreshStats = useCallback(async (chatId: string) => {
-    try {
-      setStats(await api.stats(chatId))
-    } catch {
-      setStats(null)
-    }
-  }, [])
-
   useEffect(() => {
-    void loadChats(query, showArchived)
-  }, [query, showArchived, loadChats])
+    void loadChats(query)
+  }, [query, loadChats])
 
   useEffect(() => {
     void loadModels()
-    const timer = setInterval(() => void loadModels(), MODELS_REFRESH_MS)
-    return () => clearInterval(timer)
   }, [loadModels])
 
-  const openChat = useCallback(
-    async (id: string) => {
-      setActiveId(id)
-      try {
-        setDetail(await api.chat(id))
-        void refreshStats(id)
-      } catch (cause) {
-        setBanner(cause instanceof Error ? cause.message : 'Could not open chat')
-      }
-    },
-    [refreshStats],
-  )
+  const openChat = useCallback(async (id: string) => {
+    setActiveId(id)
+    try {
+      setDetail(await api.chat(id))
+    } catch (cause) {
+      setBanner(cause instanceof Error ? cause.message : 'Could not open chat')
+    }
+  }, [])
 
   const startChat = useCallback(async () => {
     const model = models.find((candidate) => candidate.name === PREFERRED_MODEL)?.name ?? models[0]?.name
     if (!model) {
-      setBanner('No Ollama models found — pull one with the command console first.')
+      setBanner('No Ollama models found — pull one first.')
       return
     }
     try {
       const chat = await api.createChat(model)
       setDetail(chat)
       setActiveId(chat.id)
-      setStats(null)
-      await loadChats(query, showArchived)
+      await loadChats(query)
     } catch (cause) {
       setBanner(cause instanceof Error ? cause.message : 'Could not create chat')
     }
-  }, [models, query, showArchived, loadChats])
+  }, [models, query, loadChats])
 
   const removeChat = useCallback(
     async (id: string) => {
@@ -99,47 +75,14 @@ export default function App() {
         if (activeId === id) {
           setDetail(null)
           setActiveId(null)
-          setStats(null)
         }
-        await loadChats(query, showArchived)
+        await loadChats(query)
       } catch (cause) {
         setBanner(cause instanceof Error ? cause.message : 'Could not delete chat')
       }
     },
-    [activeId, query, showArchived, loadChats],
+    [activeId, query, loadChats],
   )
-
-  const archiveChat = useCallback(
-    async (id: string, archived: boolean) => {
-      try {
-        await api.updateChat(id, { archived })
-        if (archived && activeId === id) {
-          setDetail(null)
-          setActiveId(null)
-          setStats(null)
-        }
-        await loadChats(query, showArchived)
-      } catch (cause) {
-        setBanner(cause instanceof Error ? cause.message : 'Could not archive chat')
-      }
-    },
-    [activeId, query, showArchived, loadChats],
-  )
-
-  const forkChat = useCallback(async () => {
-    if (!detail || streaming) {
-      return
-    }
-    try {
-      const copy = await api.forkChat(detail.id)
-      setDetail(copy)
-      setActiveId(copy.id)
-      void refreshStats(copy.id)
-      await loadChats(query, showArchived)
-    } catch (cause) {
-      setBanner(cause instanceof Error ? cause.message : 'Could not fork chat')
-    }
-  }, [detail, streaming, refreshStats, query, showArchived, loadChats])
 
   const changeModel = useCallback(
     async (model: string) => {
@@ -148,12 +91,12 @@ export default function App() {
       }
       try {
         setDetail(await api.updateChat(detail.id, { model }))
-        await loadChats(query, showArchived)
+        await loadChats(query)
       } catch (cause) {
         setBanner(cause instanceof Error ? cause.message : 'Could not switch model')
       }
     },
-    [detail, query, showArchived, loadChats],
+    [detail, query, loadChats],
   )
 
   const sendMessage = useCallback(
@@ -180,7 +123,6 @@ export default function App() {
                   tokensPerSec: null,
                   error: null,
                   cancelled: false,
-                  sources: null,
                   createdAt: new Date().toISOString(),
                 },
               ],
@@ -191,13 +133,10 @@ export default function App() {
       await send(chatId, content, {
         onDone: (message) => {
           setDetail((current) =>
-            current && current.id === chatId
-              ? { ...current, messages: [...current.messages, message] }
-              : current,
+            current && current.id === chatId ? { ...current, messages: [...current.messages, message] } : current,
           )
-          void loadChats(query, showArchived)
+          void loadChats(query)
           void loadModels()
-          void refreshStats(chatId)
           // the first reply renames the chat server-side; pick up the new title
           void api
             .chat(chatId)
@@ -206,7 +145,7 @@ export default function App() {
         },
       })
     },
-    [detail, streaming, send, query, showArchived, loadChats, loadModels, refreshStats],
+    [detail, streaming, send, query, loadChats, loadModels],
   )
 
   const regenerateLast = useCallback(async () => {
@@ -230,95 +169,13 @@ export default function App() {
     await regenerate(chatId, {
       onDone: (message) => {
         setDetail((current) =>
-          current && current.id === chatId
-            ? { ...current, messages: [...current.messages, message] }
-            : current,
+          current && current.id === chatId ? { ...current, messages: [...current.messages, message] } : current,
         )
-        void loadChats(query, showArchived)
+        void loadChats(query)
         void loadModels()
-        void refreshStats(chatId)
       },
     })
-  }, [detail, streaming, regenerate, query, showArchived, loadChats, loadModels, refreshStats])
-
-  /** Removes one message and everything after it, so the conversation can be rewound. */
-  const decideTool = useCallback(
-    async (callId: string, approve: boolean) => {
-      if (!detail) {
-        return
-      }
-      const chatId = detail.id
-      setToolBusy(true)
-      try {
-        const updated = approve
-          ? await api.approveToolCall(chatId, callId)
-          : await api.denyToolCall(chatId, callId)
-        setDetail((current) =>
-          current && current.id === chatId
-            ? { ...current, toolCalls: current.toolCalls.map((call) => (call.id === callId ? updated : call)) }
-            : current,
-        )
-        void loadChats(query, showArchived)
-      } catch (cause) {
-        setBanner(cause instanceof Error ? cause.message : 'Could not resolve the command')
-      } finally {
-        setToolBusy(false)
-      }
-    },
-    [detail, query, showArchived, loadChats],
-  )
-
-  const continueTool = useCallback(
-    async (callId: string) => {
-      if (!detail || detail.toolCalls.find((call) => call.id === callId)?.continued) {
-        return
-      }
-      const chatId = detail.id
-      setToolBusy(true)
-      try {
-        await continueAfter(chatId, callId, {
-          onDone: (message) => {
-            setDetail((current) =>
-              current && current.id === chatId
-                ? { ...current, messages: [...current.messages, message] }
-                : current,
-            )
-            void refreshStats(chatId)
-            void loadChats(query, showArchived)
-          },
-        })
-      } finally {
-        setToolBusy(false)
-        // Re-read so the card shows the server's single-use marker even if the stream failed.
-        void api
-          .chat(chatId)
-          .then((fresh) => setDetail((current) => (current && current.id === chatId ? fresh : current)))
-          .catch(() => undefined)
-      }
-    },
-    [detail, continueAfter, refreshStats, query, showArchived, loadChats],
-  )
-
-  const truncateFrom = useCallback(
-    async (messageId: string) => {
-      if (!detail || streaming) {
-        return
-      }
-      if (!window.confirm('Delete this message and every message after it?')) {
-        return
-      }
-      const chatId = detail.id
-      try {
-        const fresh = await api.truncateChat(chatId, messageId)
-        setDetail((current) => (current && current.id === chatId ? fresh : current))
-        void refreshStats(chatId)
-        void loadChats(query, showArchived)
-      } catch (cause) {
-        setBanner(cause instanceof Error ? cause.message : 'Could not rewind chat')
-      }
-    },
-    [detail, streaming, refreshStats, query, showArchived, loadChats],
-  )
+  }, [detail, streaming, regenerate, query, loadChats, loadModels])
 
   /**
    * Stop asks the server to end the generation, then aborts the fetch. The server persists the
@@ -337,89 +194,61 @@ export default function App() {
         .chat(chatId)
         .then((fresh) => setDetail((current) => (current && current.id === chatId ? fresh : current)))
         .catch(() => undefined)
-      void refreshStats(chatId)
     }, 400)
-  }, [detail, stop, refreshStats])
+  }, [detail, stop])
 
   const problem = banner ?? error
 
   return (
-    <div className="flex h-full min-h-0 text-zinc-100">
+    <div className="flex h-full min-h-0 bg-paper text-ink">
       <Sidebar
         chats={chats}
         activeId={activeId}
         query={query}
-        archivedView={showArchived}
         onQueryChange={setQuery}
         onSelect={openChat}
         onNew={startChat}
         onDelete={removeChat}
-        onArchive={archiveChat}
-        onToggleArchived={() => setShowArchived((current) => !current)}
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 border-b border-zinc-800 px-4 py-2.5">
-          <ModelPicker
-            models={models}
-            value={detail?.model ?? ''}
-            disabled={!detail || streaming}
-            onChange={changeModel}
-          />
-          <span className="min-w-0 flex-1 truncate text-xs text-zinc-500">{detail?.title ?? 'No chat selected'}</span>
-          <div className="ml-auto flex shrink-0 items-center gap-3">
-            {stats && stats.messages > 0 && (
-              <span className="hidden items-center text-[11px] text-zinc-500 xl:flex">
-                {stats.messages} msgs · {stats.completionTokens.toLocaleString()} tok
-                {stats.averageTokensPerSec != null ? ` · ${stats.averageTokensPerSec} tok/s avg` : ''}
-              </span>
-            )}
-            {detail && (
-              <button
-                type="button"
-                onClick={forkChat}
-                disabled={streaming}
-                title="Copy this conversation into a new chat"
-                className="rounded border border-zinc-800 px-2 py-1 text-[11px] text-zinc-400 transition hover:text-zinc-200 disabled:opacity-40"
-              >
-                Fork
-              </button>
-            )}
-            {detail && <ContextMeter context={detail.context} />}
-            {detail && (
-              <a
-                href={api.exportChatUrl(detail.id)}
-                download
-                className="rounded border border-zinc-800 px-2 py-1 text-[11px] text-zinc-400 transition hover:text-zinc-200"
-              >
-                Export
-              </a>
-            )}
-            {streaming && <span className="text-[11px] text-emerald-400">generating…</span>}
-            {!showMetrics && (
-              <button
-                type="button"
-                onClick={() => setShowMetrics(true)}
-                className="rounded border border-zinc-800 px-2 py-1 text-[11px] text-zinc-400 transition hover:text-zinc-200"
-              >
-                Metrics
-              </button>
-            )}
+        <header className="border-b border-rule px-8 py-5">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-end justify-between gap-x-6 gap-y-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-accent">Conversation</p>
+              <h2 className="mt-1 truncate text-[20px] font-bold leading-tight tracking-[-0.02em]">
+                {detail?.title ?? 'No conversation open'}
+              </h2>
+            </div>
+
+            <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
+              <ModelPicker
+                models={models}
+                value={detail?.model ?? ''}
+                disabled={!detail || streaming}
+                onChange={changeModel}
+              />
+              {detail && (
+                <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted">
+                  {detail.messages.length} messages
+                </span>
+              )}
+            </div>
           </div>
         </header>
 
         {problem && (
-          <div className="flex items-center justify-between gap-3 border-b border-red-900/50 bg-red-950/40 px-4 py-2 text-xs text-red-300">
-            <span className="min-w-0 break-words">{problem}</span>
+          <div role="alert" className="flex items-start justify-between gap-4 border-b border-accent bg-mist px-8 py-2.5">
+            <span className="min-w-0 break-words text-[12px] leading-relaxed text-accent">{problem}</span>
             <button
               type="button"
               onClick={() => {
                 setBanner(null)
                 dismissError()
               }}
-              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-red-300/80 hover:text-red-200"
+              className="shrink-0 text-[10px] uppercase tracking-[0.12em] text-accent hover:underline"
             >
-              dismiss
+              Dismiss
             </button>
           </div>
         )}
@@ -430,25 +259,10 @@ export default function App() {
           streamText={text}
           onStart={startChat}
           onRegenerate={regenerateLast}
-          onTruncate={truncateFrom}
-          onApproveTool={(id) => void decideTool(id, true)}
-          onDenyTool={(id) => void decideTool(id, false)}
-          onContinueTool={(id) => void continueTool(id)}
-          toolBusy={toolBusy}
         />
 
         <Composer disabled={!detail} streaming={streaming} onSend={sendMessage} onStop={stopStreaming} />
       </main>
-
-      {showMetrics && (
-        <RightRail
-          metrics={metrics}
-          history={history}
-          models={models}
-          chatId={detail?.id ?? null}
-          onClose={() => setShowMetrics(false)}
-        />
-      )}
     </div>
   )
 }

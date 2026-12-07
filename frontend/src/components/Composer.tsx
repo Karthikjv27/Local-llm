@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Button } from '../ui/Button'
 
 interface ComposerProps {
   disabled: boolean
@@ -20,43 +21,46 @@ export function Composer({ disabled, streaming, onSend, onStop }: ComposerProps)
   }
 
   return (
-    <div className="border-t border-zinc-800 px-4 py-3">
-      <div className="mx-auto flex max-w-4xl items-end gap-2">
-        <textarea
-          value={value}
-          disabled={disabled}
-          rows={2}
-          onChange={(event) => setValue(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault()
-              submit()
-            }
-          }}
-          placeholder={
-            disabled ? 'Start a chat to send a message' : 'Message your local model…  (Enter to send, Shift+Enter for a new line)'
-          }
-          className="min-h-12 flex-1 resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-700 focus:outline-none disabled:opacity-60"
-        />
+    <div className="border-t border-rule bg-paper px-8 py-4">
+      <div className="mx-auto w-full max-w-6xl">
+        <div className="grid grid-cols-12 items-end gap-3">
+          <div className="col-span-12 sm:col-span-9">
+            <label htmlFor="composer" className="sr-only">
+              Message
+            </label>
+            <textarea
+              id="composer"
+              value={value}
+              disabled={disabled}
+              rows={2}
+              onChange={(event) => setValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  submit()
+                }
+              }}
+              placeholder={disabled ? 'Start a conversation first' : 'Message the model'}
+              className="min-h-14 w-full resize-none border border-rule bg-paper px-4 py-3 text-[14px] leading-relaxed text-ink transition-colors placeholder:text-muted/70 hover:border-muted/60 focus:border-accent focus:outline-none disabled:opacity-50"
+            />
+          </div>
 
-        {streaming ? (
-          <button
-            type="button"
-            onClick={onStop}
-            className="rounded-lg bg-zinc-800 px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700"
-          >
-            Stop
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={submit}
-            disabled={disabled || !value.trim()}
-            className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40"
-          >
-            Send
-          </button>
-        )}
+          <div className="col-span-12 sm:col-span-3">
+            {streaming ? (
+              <Button variant="outline" onClick={onStop} className="w-full">
+                Stop
+              </Button>
+            ) : (
+              <Button onClick={submit} disabled={disabled || !value.trim()} className="w-full">
+                Send
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.08em] text-muted">
+          Enter to send · Shift + Enter for a new line
+        </p>
       </div>
     </div>
   )

@@ -1,11 +1,9 @@
 import { useCallback, useRef, useState } from 'react'
-import { continueAfterTool, regenerateReply, streamMessage } from '../api/client'
+import { regenerateReply, streamMessage } from '../api/client'
 import type { MessageView } from '../api/types'
 
 interface StreamHandlers {
   onDone: (message: MessageView) => void
-  /** Called after an abort, so the caller can re-read the reply the server kept. */
-  onStopped?: () => void
 }
 
 export function useChatStream() {
@@ -15,7 +13,10 @@ export function useChatStream() {
   const controller = useRef<AbortController | null>(null)
 
   const run = useCallback(
-    async (work: (emit: (event: unknown) => void, signal: AbortSignal) => Promise<void>, handlers: StreamHandlers) => {
+    async (
+      work: (emit: (event: unknown) => void, signal: AbortSignal) => Promise<void>,
+      handlers: StreamHandlers,
+    ) => {
       setStreaming(true)
       setText('')
       setError(null)
@@ -32,6 +33,9 @@ export function useChatStream() {
             handlers.onDone(typed.message)
           } else if (typed.type === 'error' && typed.error) {
             setError(typed.error)
+          } else if (typed.type === 'tool') {
+            // Tool approvals are not part of this build; say so instead of hanging silently.
+            setError('This model proposed a command. Command approvals are not available in this build.')
           }
         }
       }
@@ -46,9 +50,6 @@ export function useChatStream() {
         setStreaming(false)
         setText('')
         controller.current = null
-        if (abort.signal.aborted) {
-          handlers.onStopped?.()
-        }
       }
     },
     [],
@@ -66,16 +67,9 @@ export function useChatStream() {
     [run],
   )
 
-  /** Streams the model's answer after a proposed command was approved or denied. */
-  const continueAfter = useCallback(
-    (chatId: string, callId: string, handlers: StreamHandlers) =>
-      run((emit, signal) => continueAfterTool(chatId, callId, emit, signal), handlers),
-    [run],
-  )
-
   const stop = useCallback(() => controller.current?.abort(), [])
 
   const dismissError = useCallback(() => setError(null), [])
 
-  return { streaming, text, error, send, regenerate, continueAfter, stop, dismissError }
+  return { streaming, text, error, send, regenerate, stop, dismissError }
 }

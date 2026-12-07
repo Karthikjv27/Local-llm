@@ -1,15 +1,15 @@
 # Locie
 
 A local-first chat client for the models already installed in [Ollama](https://ollama.com). Conversations are
-stored in PostgreSQL, replies stream token by token, the UI shows the machine's real CPU/GPU/VRAM load, and a
-small console runs the handful of Ollama commands you actually need — with progress streamed back.
+stored in PostgreSQL, replies stream token by token and can be stopped or regenerated, and the interface is a
+single Swiss-style workspace: a conversation index, the transcript, and the composer.
 
 Everything runs on your machine. No cloud API keys, no model downloads beyond what you choose to pull.
 
 ```
 ┌──────────────────────────┐        ┌───────────────────────────┐        ┌──────────────┐
 │  React 19 + Vite (:5173) │  /api  │  Spring Boot 4 (:8080)    │  HTTP  │    Ollama    │
-│  sidebar · chat · rail   │ ─────► │  MVC + Reactor, JPA,      │ ─────► │  (:11434)    │
+│  sidebar · transcript    │ ─────► │  MVC + Reactor, JPA,      │ ─────► │  (:11434)    │
 │  SSE reader (fetch)      │  SSE   │  Flyway, OSHI, probes     │ NDJSON │              │
 └──────────────────────────┘        └─────────────┬─────────────┘        └──────────────┘
                                                   │ JDBC
@@ -55,15 +55,17 @@ Everything runs on your machine. No cloud API keys, no model downloads beyond wh
 | **Archive** | Moves chats out of the main list into an archived view instead of deleting them |
 | **Chat stats** | Per-conversation totals and averages — messages, tokens, tok/s, latency, failures and stops |
 | **Model picker** | Installed models with parameter size, quantization, disk size, and which are resident in VRAM |
-| **Live metrics** | CPU load overall and per core, memory, GPU utilisation, VRAM, Ollama residency and version |
-| **Command console** | Seven allowlisted Ollama/system commands, with output streamed live and every run recorded |
 | **Markdown** | Assistant replies render headings, lists, tables, fenced code and links (GFM) |
 | **Context budget** | The prompt is trimmed to a token budget newest-first, with a meter showing what the next request will send |
 | **Search** | Matches chat titles *and* message content (trigram-indexed in Postgres) |
 | **Export** | Any conversation downloads as a Markdown transcript with its per-reply stats |
-| **Tool calling** | The model can propose one allowlisted command per turn; nothing runs until the user approves it, a proposal can be decided exactly once even under a double click, each outcome feeds exactly one continuation, and every proposal — approved, denied or rejected — is recorded |
-| **Local RAG** | Index a folder of notes/code: files are chunked, embedded with Ollama, stored in PostgreSQL, and the closest passages to each question are added to the prompt — unchanged files are skipped on re-index, files deleted or renamed on disk are dropped from the index, and every reply lists the files it drew on — retrieval quality is measured against a golden set (recall@k, MRR) |
+
 | **Stop** | Interrupts generation and keeps what was produced, marked as stopped rather than lost; the UI aborts the stream and also calls a server-side stop so generation ends even if the browser stops listening |
+
+The interface is deliberately limited to conversation: create or open a chat, stream a reply, stop it,
+regenerate it, switch model. The hardware-metrics rail, the command console with command approvals, and the
+retrieval panel still exist behind their endpoints with their tests, but their UI is parked until each is
+redesigned — see [Known limitations](#12-known-limitations-and-roadmap).
 
 ---
 
@@ -127,15 +129,16 @@ directly preserves them. Removing the starter also removed the auto-configured `
 
 | Choice | Why |
 |---|---|
-| **React 19 + TypeScript** | Component model fits a three-pane UI; types are shared between the API client and components |
+| **React 19 + TypeScript** | Component model fits a workspace of index + transcript; types are shared between the API client and components |
 | **Vite 8** | Dev server with a `/api` proxy (so the browser only ever talks to one origin in dev) and a fast production build |
 | **Tailwind CSS 4** (via `@tailwindcss/vite`) | Utility classes keep the whole design in the markup; no CSS files to keep in sync with components |
+| **Swiss Modernist design tokens** | A 12-column grid, hairline rules, zero radius and a single red accent define the look; palette and type live in `index.css` as Tailwind v4 theme tokens, so a redesign is one file |
 | **react-markdown + remark-gfm** | Renders assistant replies as real HTML (lists, tables, fenced code) rather than escaped text. GFM because models emit tables and task lists |
 | **oxlint** | Fast lint pass with no plugin/config ecosystem to maintain; runs as part of review |
 | **Hand-written SSE reader** | `EventSource` cannot POST a body, so the stream is read from `fetch` with `TextDecoder` and split on blank lines |
 
-No state library, no data-fetching library: server state lives in `App.tsx` with `useState`, and the two hooks
-(`useChatStream`, `useMetrics`) own the only side effects.
+No state library, no data-fetching library: server state lives in `App.tsx` with `useState`, and `useChatStream`
+owns the only side effect (the SSE read).
 
 ---
 
@@ -272,11 +275,13 @@ utilisation and the sum of dedicated usage as VRAM in use.
 ```
 App.tsx  ── state: chats, models, activeId, detail, query, banner
    │
-   ├─ Sidebar        search (server-side, title match) · select · new · delete
-   ├─ ChatView       message list + streaming bubble + regenerate button
-   ├─ Composer       textarea, Enter to send, Stop while streaming
-   └─ RightRail      Metrics tab (CPU/GPU/memory/Ollama) · Actions tab (command console)
+   ├─ Sidebar        search (server-side) · select · new · delete
+   ├─ ChatView       rule-separated message rows + streaming row + regenerate
+   └─ Composer       textarea, Enter to send, Stop while streaming
 ```
+
+A new feature adds one resource group to `api/client.ts` and one panel beside `ChatView`; the shell, the
+design tokens and the shared `Button`/`TextInput` controls stay unchanged.
 
 Sending optimistically appends the user's message locally, streams the reply, then re-fetches the chat because
 the server may have renamed the title from the first prompt.
@@ -626,8 +631,8 @@ Numbers taken from this machine (Ryzen 5 5600H, 8 GB RAM, Radeon RX 6500M with 4
 | GPU probe overhead | Windows counters ~2 s cache; nvidia-smi 2 s timeout, skipped 60 s when absent |
 | Streamed pull | 1,887 SSE line events over 212 s for a 636 MB model |
 
-The tok/s gap between models above is the honest reason the metrics rail exists: on a small card the difference
-between "fits in VRAM" and "partly on CPU" is two orders of magnitude.
+The tok/s gap between models above is why each reply records its own throughput instead of one app-wide number:
+on a small card the difference between "fits in VRAM" and "partly on CPU" is two orders of magnitude.
 
 ---
 
@@ -656,6 +661,8 @@ between "fits in VRAM" and "partly on CPU" is two orders of magnitude.
   narrates the call as text instead of emitting `tool_calls`, so the loop was verified against a stub that returns
   Ollama's real wire shape. A model with working tool templates (`llama3.1`, `qwen2.5` 7B+) is needed for the model
   itself to drive it.
+- The hardware-metrics rail, the command console with command approvals, and the retrieval panel have no UI in
+  this build; their endpoints, services and tests are intact so each can return deliberately.
 - No frontend tests.
 
 **Roadmap, in the order I'd do it**
@@ -691,11 +698,13 @@ between "fits in VRAM" and "partly on CPU" is two orders of magnitude.
 │   └── db/migration/V1__init.sql
 ├── src/test/java/…/system/CommandRunnerTest.java
 └── frontend/
-    ├── src/App.tsx                  layout + all server state
+    ├── src/App.tsx                  workspace shell + all server state
     ├── src/api/                     typed client, SSE reader, shared types
-    ├── src/components/              Sidebar, ChatView, MessageBubble, Composer, ModelPicker,
-    │                                RightRail, MetricsPanel, ActionsPanel, MarkdownText
-    ├── src/hooks/                   useChatStream, useMetrics
+    ├── src/ui/                      Button, TextInput — shared controls
+    ├── src/components/              Sidebar, ChatView, MessageRow, Composer, ModelPicker,
+    │                                MarkdownText
+    ├── src/hooks/                   useChatStream
+    ├── src/index.css                design tokens (palette, type, rules)
     └── vite.config.ts               Tailwind plugin, /api proxy (VITE_API_TARGET)
 ```
 

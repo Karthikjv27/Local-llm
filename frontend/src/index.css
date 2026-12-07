@@ -1,5 +1,21 @@
 @import "tailwindcss";
 
+/**
+ * Swiss Modernism 2.0 tokens: flat paper/ink, one red accent, hairline rules.
+ * Every component reads these names, so a future theme is a change here only.
+ */
+@theme {
+  --color-ink: #000000;
+  --color-paper: #ffffff;
+  --color-mist: #f5f5f5;
+  --color-rule: #e5e7eb;
+  --color-muted: #4b5563;
+  --color-accent: #dc2626;
+
+  --font-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+}
+
 html,
 body,
 #root {
@@ -8,7 +24,20 @@ body,
 
 body {
   margin: 0;
-  background-color: var(--color-zinc-950);
-  color: var(--color-zinc-100);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
 }
