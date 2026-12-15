@@ -13,6 +13,9 @@ import com.localllm.locie.model.LlmProvider;
 import com.localllm.locie.rag.RagContext;
 import com.localllm.locie.rag.RagService;
 import com.localllm.locie.rag.RagSnippet;
+import com.localllm.locie.search.SearchResult;
+import com.localllm.locie.search.WebSearchContext;
+import com.localllm.locie.search.WebSearchService;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,8 +35,9 @@ class ChatServiceTest {
     private final ToolRunner toolRunner = mock(ToolRunner.class);
     private final ToolCallService toolCalls = mock(ToolCallService.class);
     private final RagService rag = mock(RagService.class);
+    private final WebSearchService webSearch = mock(WebSearchService.class);
     private final ChatService service = new ChatService(
-            chats, messages, llm, activeStreams, toolRunner, toolCalls, rag, 4096, 40, false);
+            chats, messages, llm, activeStreams, toolRunner, toolCalls, rag, webSearch, 4096, 40, false);
 
     private final Chat chat = new Chat();
 
@@ -72,7 +76,7 @@ class ChatServiceTest {
         Message reply = message(2, MessageRole.ASSISTANT);
         when(messages.findByChatIdOrderBySeqAsc(chat.getId())).thenReturn(List.of(question, reply));
 
-        service.regenerate(chat.getId());
+        service.regenerate(chat.getId(), true, false, false);
 
         InOrder order = inOrder(toolCalls, messages);
         order.verify(toolCalls).discard(chat.getId(), List.of(reply.getId()));
@@ -85,7 +89,7 @@ class ChatServiceTest {
         Message reply = message(1, MessageRole.ASSISTANT);
         when(messages.findByChatIdOrderBySeqAsc(chat.getId())).thenReturn(List.of(reply));
 
-        assertThatThrownBy(() -> service.regenerate(chat.getId()))
+        assertThatThrownBy(() -> service.regenerate(chat.getId(), true, false, false))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Nothing to regenerate");
         verify(toolCalls, never()).discard(any(), any());
@@ -122,6 +126,51 @@ class ChatServiceTest {
         ChatService.Retrieval retrieval = service.withRetrieval(prompt, "hi");
         assertThat(retrieval.prompt()).isSameAs(prompt);
         assertThat(retrieval.sources()).isEmpty();
+    }
+
+    @Test
+    void toolsNeedAnOptInAndAModelThatSupportsThem() {
+        ChatService enabled = new ChatService(
+                chats, messages, llm, activeStreams, toolRunner, toolCalls, rag, webSearch, 4096, 40, true);
+        when(llm.show("qwen2.5-coder:3b")).thenReturn(new LlmProvider.Detail(
+                null, null, null, null, List.of("completion", "tools"), null, null, Map.of()));
+        when(llm.show("llama3:latest")).thenReturn(new LlmProvider.Detail(
+                null, null, null, null, List.of("completion"), null, null, Map.of()));
+        LlmProvider.Tool tool = new LlmProvider.Tool("run_command", "desc", Map.of());
+        when(toolRunner.tools()).thenReturn(List.of(tool));
+
+        assertThat(enabled.offeredTools("qwen2.5-coder:3b", false)).isEmpty();
+        assertThat(enabled.offeredTools("llama3:latest", true)).isEmpty();
+        assertThat(enabled.offeredTools("qwen2.5-coder:3b", true)).containsExactly(tool);
+        assertThat(service.offeredTools("qwen2.5-coder:3b", true)).isEmpty();
+    }
+
+    @Test
+    void webResultsAreInsertedAfterTheSystemPromptAndCited() {
+        List<Map<String, Object>> prompt = List.of(
+                Map.of("role", "system", "content", "be brief"),
+                Map.of("role", "user", "content", "who won?"));
+        when(webSearch.contextFor("who won?")).thenReturn(Optional.of(new WebSearchContext(
+                "WEB", List.of(new SearchResult("Final", "https://example.com/final", "score")))));
+
+        ChatService.Retrieval retrieval = service.withWebSearch(prompt, "who won?", true);
+
+        assertThat(retrieval.prompt()).hasSize(3);
+        assertThat(retrieval.prompt().get(0).get("content")).isEqualTo("be brief");
+        assertThat(retrieval.prompt().get(1).get("content")).isEqualTo("WEB");
+        assertThat(retrieval.sources()).containsExactly(new MessageSource("https://example.com/final", 0, 0));
+    }
+
+    @Test
+    void retrievalFlagsTurnBothContextsOff() {
+        List<Map<String, Object>> prompt = List.of(Map.of("role", "user", "content", "hi"));
+
+        ChatService.Retrieval retrieval = service.buildRetrieval(prompt, "hi", false, false);
+
+        assertThat(retrieval.prompt()).isSameAs(prompt);
+        assertThat(retrieval.sources()).isEmpty();
+        verify(rag, never()).contextFor(any());
+        verify(webSearch, never()).contextFor(any());
     }
 
     private Message message(int seq, MessageRole role) {

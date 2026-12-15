@@ -1,20 +1,95 @@
-import type { ChatDetail, ChatSummary, ModelView, StreamEvent } from './types'
+import type {
+  AuthStatus,
+  ChatDetail,
+  ChatSummary,
+  ModelView,
+  RagDocument,
+  RagIndexResult,
+  RetrievalOptions,
+  SearchStatus,
+  SettingsPatch,
+  StreamEvent,
+  ToolCall,
+  UserSettings,
+} from './types'
 
 const jsonHeaders = { 'Content-Type': 'application/json' }
 
+/** Reads the CSRF cookie Spring writes; the SPA sends it back on every change request. */
+function csrfToken(): string | null {
+  const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/)
+  return match ? decodeURIComponent(match[1]) : null
+}
+
+function writeHeaders(json: boolean): Record<string, string> {
+  const headers: Record<string, string> = {}
+  if (json) {
+    headers['Content-Type'] = jsonHeaders['Content-Type']
+  }
+  const token = csrfToken()
+  if (token) {
+    headers['X-XSRF-TOKEN'] = token
+  }
+  return headers
+}
+
+async function problemOf(response: Response): Promise<Error> {
+  const problem = await response.json().catch(() => null)
+  return new Error(problem?.detail ?? `Request failed (${response.status})`)
+}
+
 async function readJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    const problem = await response.json().catch(() => null)
-    throw new Error(problem?.detail ?? `Request failed (${response.status})`)
+    throw await problemOf(response)
   }
   return response.json() as Promise<T>
 }
 
+async function sendJson<T>(url: string, method: string, body?: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method,
+    headers: writeHeaders(body !== undefined),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  return readJson<T>(response)
+}
+
+async function sendEmpty(url: string, method: string): Promise<void> {
+  const response = await fetch(url, { method, headers: writeHeaders(false) })
+  if (!response.ok) {
+    throw await problemOf(response)
+  }
+}
+
+function filenameFrom(response: Response, fallback: string): string {
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const extended = disposition.match(/filename\*=UTF-8''([^;]+)/i)
+  if (extended) {
+    return decodeURIComponent(extended[1])
+  }
+  const plain = disposition.match(/filename="?([^";]+)"?/i)
+  return plain ? plain[1] : fallback
+}
+
 /**
- * The interface talks to four resource groups only: models, chats, messages and the stop control.
- * Adding a feature means adding one group here, not threading a new transport through components.
+ * The interface talks to resource groups only: auth, settings, models, chats, documents, search
+ * and tool calls. Adding a feature means adding one group here, not a new transport.
  */
 export const api = {
+  auth: {
+    me: () => fetch('/api/auth/me').then(readJson<AuthStatus>),
+    setup: (username: string, password: string) =>
+      sendJson<AuthStatus>('/api/auth/setup', 'POST', { username, password }),
+    login: (username: string, password: string) =>
+      sendJson<AuthStatus>('/api/auth/login', 'POST', { username, password }),
+    logout: () => sendEmpty('/api/auth/logout', 'POST'),
+  },
+
+  settings: {
+    get: () => fetch('/api/settings').then(readJson<UserSettings>),
+    update: (patch: SettingsPatch) => sendJson<UserSettings>('/api/settings', 'PUT', patch),
+  },
+
   models: () => fetch('/api/models').then(readJson<ModelView[]>),
 
   chats: (query = '') => {
@@ -24,27 +99,64 @@ export const api = {
 
   chat: (id: string) => fetch(`/api/chats/${id}`).then(readJson<ChatDetail>),
 
-  createChat: (model: string) =>
-    fetch('/api/chats', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ model }) }).then(
-      readJson<ChatDetail>,
-    ),
+  createChat: (model: string, systemPrompt?: string) =>
+    sendJson<ChatDetail>('/api/chats', 'POST', { model, systemPrompt }),
 
   updateChat: (id: string, patch: { model?: string; title?: string }) =>
     fetch(`/api/chats/${id}`, {
       method: 'PATCH',
-      headers: jsonHeaders,
+      headers: writeHeaders(true),
       body: JSON.stringify(patch),
     }).then(readJson<ChatDetail>),
 
-  deleteChat: async (id: string) => {
-    const response = await fetch(`/api/chats/${id}`, { method: 'DELETE' })
-    if (!response.ok) {
-      throw new Error(`Could not delete chat (${response.status})`)
-    }
-  },
+  deleteChat: (id: string) => sendEmpty(`/api/chats/${id}`, 'DELETE'),
 
   /** Server-side stop, so the reply ends even if this browser stops listening. */
-  stopChat: (id: string) => fetch(`/api/chats/${id}/stop`, { method: 'POST' }).then(readJson<{ stopped: boolean }>),
+  stopChat: (id: string) => sendJson<{ stopped: boolean }>(`/api/chats/${id}/stop`, 'POST'),
+
+  /** Downloads one conversation as Markdown or JSON, using the signed-in session. */
+  exportChat: async (id: string, format: 'markdown' | 'json'): Promise<string> => {
+    const response = await fetch(`/api/chats/${id}/export?format=${format}`)
+    if (!response.ok) {
+      throw await problemOf(response)
+    }
+    const blob = await response.blob()
+    const filename = filenameFrom(response, `chat.${format === 'json' ? 'json' : 'md'}`)
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = filename
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    return filename
+  },
+
+  documents: () => fetch('/api/rag/documents').then(readJson<RagDocument[]>),
+
+  uploadDocument: async (file: File): Promise<RagDocument> => {
+    const form = new FormData()
+    form.append('file', file)
+    const response = await fetch('/api/rag/upload', {
+      method: 'POST',
+      headers: writeHeaders(false),
+      body: form,
+    })
+    return readJson<RagDocument>(response)
+  },
+
+  deleteDocument: (id: string) => sendEmpty(`/api/rag/documents/${id}`, 'DELETE'),
+
+  indexFolder: (path: string) => sendJson<RagIndexResult>('/api/rag/index', 'POST', { path }),
+
+  searchStatus: () => fetch('/api/search/status').then(readJson<SearchStatus>),
+
+  approveToolCall: (chatId: string, callId: string) =>
+    sendJson<ToolCall>(`/api/chats/${chatId}/tool-calls/${callId}/approve`, 'POST'),
+
+  denyToolCall: (chatId: string, callId: string) =>
+    sendJson<ToolCall>(`/api/chats/${chatId}/tool-calls/${callId}/deny`, 'POST'),
 }
 
 /**
@@ -53,8 +165,7 @@ export const api = {
  */
 async function consume<T>(response: Response, onEvent: (event: T) => void): Promise<void> {
   if (!response.ok || !response.body) {
-    const problem = await response.json().catch(() => null)
-    throw new Error(problem?.detail ?? `Request failed (${response.status})`)
+    throw await problemOf(response)
   }
 
   const reader = response.body.getReader()
@@ -91,16 +202,26 @@ async function consume<T>(response: Response, onEvent: (event: T) => void): Prom
   }
 }
 
+function streamHeaders(): Record<string, string> {
+  return { ...writeHeaders(true), Accept: 'text/event-stream' }
+}
+
 export async function streamMessage(
   chatId: string,
   content: string,
+  options: RetrievalOptions,
   onEvent: (event: StreamEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
   const response = await fetch(`/api/chats/${chatId}/messages`, {
     method: 'POST',
-    headers: { ...jsonHeaders, Accept: 'text/event-stream' },
-    body: JSON.stringify({ content }),
+    headers: streamHeaders(),
+    body: JSON.stringify({
+      content,
+      useDocuments: options.useDocuments,
+      webSearch: options.webSearch,
+      useTools: options.useTools,
+    }),
     signal,
   })
   await consume(response, onEvent)
@@ -108,12 +229,28 @@ export async function streamMessage(
 
 export async function regenerateReply(
   chatId: string,
+  options: RetrievalOptions,
   onEvent: (event: StreamEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(`/api/chats/${chatId}/regenerate`, {
+  const query = `documents=${options.useDocuments}&web=${options.webSearch}&tools=${options.useTools}`
+  const response = await fetch(`/api/chats/${chatId}/regenerate?${query}`, {
     method: 'POST',
-    headers: { Accept: 'text/event-stream' },
+    headers: streamHeaders(),
+    signal,
+  })
+  await consume(response, onEvent)
+}
+
+export async function continueAfterTool(
+  chatId: string,
+  callId: string,
+  onEvent: (event: StreamEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await fetch(`/api/chats/${chatId}/tool-calls/${callId}/continue`, {
+    method: 'POST',
+    headers: streamHeaders(),
     signal,
   })
   await consume(response, onEvent)

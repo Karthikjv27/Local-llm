@@ -1,9 +1,10 @@
 import { useCallback, useRef, useState } from 'react'
-import { regenerateReply, streamMessage } from '../api/client'
-import type { MessageView } from '../api/types'
+import { continueAfterTool, regenerateReply, streamMessage } from '../api/client'
+import type { MessageView, RetrievalOptions, ToolCall } from '../api/types'
 
 interface StreamHandlers {
   onDone: (message: MessageView) => void
+  onTool?: (tool: ToolCall) => void
 }
 
 export function useChatStream() {
@@ -26,16 +27,21 @@ export function useChatStream() {
 
       const emit = (event: unknown) => {
         if (event && typeof event === 'object' && 'type' in event) {
-          const typed = event as { type: string; text?: string; message?: MessageView; error?: string }
+          const typed = event as {
+            type: string
+            text?: string
+            message?: MessageView
+            tool?: ToolCall
+            error?: string
+          }
           if (typed.type === 'token' && typed.text !== undefined) {
             setText((current) => current + typed.text)
           } else if (typed.type === 'done' && typed.message) {
             handlers.onDone(typed.message)
           } else if (typed.type === 'error' && typed.error) {
             setError(typed.error)
-          } else if (typed.type === 'tool') {
-            // Tool approvals are not part of this build; say so instead of hanging silently.
-            setError('This model proposed a command. Command approvals are not available in this build.')
+          } else if (typed.type === 'tool' && typed.tool) {
+            handlers.onTool?.(typed.tool)
           }
         }
       }
@@ -56,14 +62,20 @@ export function useChatStream() {
   )
 
   const send = useCallback(
-    (chatId: string, content: string, handlers: StreamHandlers) =>
-      run((emit, signal) => streamMessage(chatId, content, emit, signal), handlers),
+    (chatId: string, content: string, options: RetrievalOptions, handlers: StreamHandlers) =>
+      run((emit, signal) => streamMessage(chatId, content, options, emit, signal), handlers),
     [run],
   )
 
   const regenerate = useCallback(
-    (chatId: string, handlers: StreamHandlers) =>
-      run((emit, signal) => regenerateReply(chatId, emit, signal), handlers),
+    (chatId: string, options: RetrievalOptions, handlers: StreamHandlers) =>
+      run((emit, signal) => regenerateReply(chatId, options, emit, signal), handlers),
+    [run],
+  )
+
+  const continueTool = useCallback(
+    (chatId: string, callId: string, handlers: StreamHandlers) =>
+      run((emit, signal) => continueAfterTool(chatId, callId, emit, signal), handlers),
     [run],
   )
 
@@ -71,5 +83,5 @@ export function useChatStream() {
 
   const dismissError = useCallback(() => setError(null), [])
 
-  return { streaming, text, error, send, regenerate, stop, dismissError }
+  return { streaming, text, error, send, regenerate, continueTool, stop, dismissError }
 }

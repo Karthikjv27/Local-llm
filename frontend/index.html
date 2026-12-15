@@ -4,9 +4,23 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#ffffff" />
     <title>Locie — local model chat</title>
+    <script>
+      // Apply the stored theme before first paint, so a dark user never sees a white flash.
+      ;(function () {
+        try {
+          var theme = localStorage.getItem('locie.theme') || 'SYSTEM'
+          var dark =
+            theme === 'DARK' ||
+            (theme === 'SYSTEM' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          if (dark) document.documentElement.classList.add('dark')
+        } catch (error) {
+          // storage blocked: keep the light default
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

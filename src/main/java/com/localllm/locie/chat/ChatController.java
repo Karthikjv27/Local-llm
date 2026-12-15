@@ -27,10 +27,12 @@ public class ChatController {
 
     private final ChatService chats;
     private final ToolCallService toolCalls;
+    private final ChatExportService exports;
 
-    public ChatController(ChatService chats, ToolCallService toolCalls) {
+    public ChatController(ChatService chats, ToolCallService toolCalls, ChatExportService exports) {
         this.chats = chats;
         this.toolCalls = toolCalls;
+        this.exports = exports;
     }
 
     @GetMapping
@@ -64,12 +66,16 @@ public class ChatController {
     @PostMapping(value = "/{id}/messages", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<ChatStreamEvent>> send(@PathVariable UUID id,
                                                        @Valid @RequestBody SendMessageRequest request) {
-        return chats.streamReply(id, request.content());
+        return chats.streamReply(id, request.content(), request.documents(), request.web(), request.tools());
     }
 
     @PostMapping(value = "/{id}/regenerate", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<ChatStreamEvent>> regenerate(@PathVariable UUID id) {
-        return chats.regenerate(id);
+    public Flux<ServerSentEvent<ChatStreamEvent>> regenerate(
+            @PathVariable UUID id,
+            @RequestParam(name = "documents", defaultValue = "true") boolean documents,
+            @RequestParam(name = "web", defaultValue = "false") boolean web,
+            @RequestParam(name = "tools", defaultValue = "false") boolean tools) {
+        return chats.regenerate(id, documents, web, tools);
     }
 
     /** Stops the reply that is streaming right now, even if this client stopped listening. */
@@ -115,14 +121,20 @@ public class ChatController {
         return chats.continueAfterTool(id, callId);
     }
 
-    @GetMapping(value = "/{id}/export", produces = "text/markdown;charset=UTF-8")
-    public ResponseEntity<String> export(@PathVariable UUID id) {
-        ChatExport document = chats.export(id);
+    /** Downloads one conversation as Markdown (readable) or JSON (lossless backup). */
+    @GetMapping("/{id}/export")
+    public ResponseEntity<String> export(@PathVariable UUID id,
+                                         @RequestParam(defaultValue = "markdown") String format) {
+        boolean json = "json".equalsIgnoreCase(format);
+        ChatExport document = json ? exports.json(id) : exports.markdown(id);
+        MediaType type = json
+                ? MediaType.parseMediaType("application/json;charset=UTF-8")
+                : MediaType.parseMediaType("text/markdown;charset=UTF-8");
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.attachment().filename(document.filename()).build().toString())
-                .contentType(MediaType.parseMediaType("text/markdown;charset=UTF-8"))
-                .body(document.markdown());
+                .contentType(type)
+                .body(document.body());
     }
 
     /** Whether a stream was running when the stop request arrived. */

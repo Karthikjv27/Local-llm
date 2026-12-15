@@ -7,6 +7,7 @@ import java.util.UUID;
 /** A proposed command, its allowlist label and whatever happened to it. */
 public record ToolCallView(
         UUID id,
+        UUID messageId,
         String commandId,
         String label,
         String args,
@@ -25,6 +26,7 @@ public record ToolCallView(
         ToolRunner.ToolInfo info = catalogue.get(call.getCommandId());
         return new ToolCallView(
                 call.getId(),
+                call.getMessage() == null ? null : call.getMessage().getId(),
                 call.getCommandId(),
                 info == null ? call.getCommandId() : info.label(),
                 call.getArgs(),

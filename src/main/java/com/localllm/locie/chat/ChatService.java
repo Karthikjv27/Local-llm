@@ -4,6 +4,7 @@ import com.localllm.locie.common.ChatNotFoundException;
 import com.localllm.locie.common.MessageNotFoundException;
 import com.localllm.locie.model.LlmProvider;
 import com.localllm.locie.rag.RagService;
+import com.localllm.locie.search.WebSearchService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
@@ -41,13 +43,16 @@ public class ChatService {
     private final ToolRunner toolRunner;
     private final ToolCallService toolCalls;
     private final RagService rag;
+    private final WebSearchService webSearch;
     private final int contextTokens;
     private final int historyLimit;
     private final boolean toolsEnabled;
+    /** Ollama's capabilities for a model are stable while it is installed, so one probe is enough. */
+    private final Map<String, Boolean> toolCapable = new ConcurrentHashMap<>();
 
     public ChatService(ChatRepository chats, MessageRepository messages, LlmProvider llm,
                        ActiveStreams activeStreams, ToolRunner toolRunner, ToolCallService toolCalls,
-                       RagService rag,
+                       RagService rag, WebSearchService webSearch,
                        @Value("${locie.chat.context-tokens:4096}") int contextTokens,
                        @Value("${locie.chat.history-limit:40}") int historyLimit,
                        @Value("${locie.chat.tools-enabled:false}") boolean toolsEnabled) {
@@ -58,18 +63,35 @@ public class ChatService {
         this.toolRunner = toolRunner;
         this.toolCalls = toolCalls;
         this.rag = rag;
+        this.webSearch = webSearch;
         this.contextTokens = contextTokens;
         this.historyLimit = historyLimit;
         this.toolsEnabled = toolsEnabled;
     }
 
     /**
-     * The run_command tool is only usable with an approval UI, which this build does not ship.
-     * Offering it anyway makes models without tool support fail (Ollama answers 400) and coder
-     * models answer with raw tool-call JSON, so replies only offer tools when a build asks for it.
+     * Tools are only offered when the build enables them and the model itself supports tool calls.
+     * Ollama answers 400 when a non-tool model (for example llama3) receives a tools payload, and a
+     * model that supports tools gets the approval UI's proposal flow.
      */
-    private List<LlmProvider.Tool> offeredTools() {
-        return toolsEnabled ? toolRunner.tools() : List.of();
+    List<LlmProvider.Tool> offeredTools(String model, boolean useTools) {
+        if (!toolsEnabled || !useTools || !supportsTools(model)) {
+            return List.of();
+        }
+        return toolRunner.tools();
+    }
+
+    private boolean supportsTools(String model) {
+        return toolCapable.computeIfAbsent(model, name -> {
+            try {
+                LlmProvider.Detail detail = llm.show(name);
+                return detail != null && detail.capabilities() != null
+                        && detail.capabilities().contains("tools");
+            } catch (RuntimeException ex) {
+                log.warn("could not read the capabilities of {}: {}", name, ex.toString());
+                return false;
+            }
+        });
     }
 
     @Transactional(readOnly = true)
@@ -129,7 +151,9 @@ public class ChatService {
      * Persists the user's message, then streams the reply as SSE events: {@code token} chunks, a
      * final {@code done} carrying the stored message (with token counts and tok/s), or {@code error}.
      */
-    public Flux<ServerSentEvent<ChatStreamEvent>> streamReply(UUID chatId, String content) {
+    public Flux<ServerSentEvent<ChatStreamEvent>> streamReply(UUID chatId, String content,
+                                                              boolean useDocuments, boolean webSearchEnabled,
+                                                              boolean useTools) {
         Chat chat = requireChat(chatId);
         String model = chat.getModel();
 
@@ -146,15 +170,17 @@ public class ChatService {
             chats.save(chat);
         }
 
-        Retrieval retrieval = withRetrieval(contextWindow(chat).prompt(), content);
-        return stream(chat, model, retrieval.prompt(), retrieval.sources(), offeredTools());
+        Retrieval retrieval = buildRetrieval(
+                contextWindow(chat).prompt(), content, useDocuments, webSearchEnabled);
+        return stream(chat, model, retrieval.prompt(), retrieval.sources(), offeredTools(model, useTools));
     }
 
     /**
      * Drops the trailing reply and generates a new one from the same prompt. Refuses when the chat
      * does not currently end with a reply, so a failed regenerate cannot delete a user message.
      */
-    public Flux<ServerSentEvent<ChatStreamEvent>> regenerate(UUID chatId) {
+    public Flux<ServerSentEvent<ChatStreamEvent>> regenerate(UUID chatId, boolean useDocuments,
+                                                             boolean webSearchEnabled, boolean useTools) {
         Chat chat = requireChat(chatId);
         List<Message> history = messages.findByChatIdOrderBySeqAsc(chatId);
         if (history.isEmpty() || history.get(history.size() - 1).getRole() != MessageRole.ASSISTANT) {
@@ -179,8 +205,10 @@ public class ChatService {
         chats.touch(chatId, Instant.now());
         // The remaining message is the prompt being regenerated; retrieval uses it as the query.
         String question = history.get(index).getContent();
-        Retrieval retrieval = withRetrieval(contextWindow(chat).prompt(), question);
-        return stream(chat, chat.getModel(), retrieval.prompt(), retrieval.sources(), offeredTools());
+        Retrieval retrieval = buildRetrieval(
+                contextWindow(chat).prompt(), question, useDocuments, webSearchEnabled);
+        return stream(chat, chat.getModel(), retrieval.prompt(), retrieval.sources(),
+                offeredTools(chat.getModel(), useTools));
     }
 
     /** Signals the reply currently streaming in this chat to stop; false when nothing is running. */
@@ -306,57 +334,6 @@ public class ChatService {
         return output.length() <= TOOL_OUTPUT_LIMIT
                 ? output
                 : output.substring(0, TOOL_OUTPUT_LIMIT) + "\n… (truncated)";
-    }
-
-    /** The whole conversation as a Markdown document, ready to download. */
-    @Transactional(readOnly = true)
-    public ChatExport export(UUID id) {
-        Chat chat = requireChat(id);
-        List<Message> history = messages.findByChatIdOrderBySeqAsc(id);
-
-        StringBuilder markdown = new StringBuilder();
-        markdown.append("# ").append(chat.getTitle()).append("\n\n");
-        markdown.append("- **Model:** `").append(chat.getModel()).append("`\n");
-        markdown.append("- **Created:** ").append(chat.getCreatedAt()).append("\n");
-        markdown.append("- **Messages:** ").append(history.size()).append("\n\n---\n\n");
-
-        for (Message message : history) {
-            if (message.getRole() == MessageRole.USER) {
-                markdown.append("### You\n\n");
-            } else {
-                markdown.append("### Assistant");
-                if (message.getModel() != null && !message.getModel().isBlank()) {
-                    markdown.append(" · `").append(message.getModel()).append('`');
-                }
-                markdown.append("\n\n");
-            }
-
-            String text = message.getContent() == null ? "" : message.getContent();
-            markdown.append(text.isBlank() ? "_(empty)_" : text.strip()).append("\n\n");
-
-            if (message.getError() != null) {
-                markdown.append("> ").append(message.getError()).append("\n\n");
-            }
-            if (message.isCancelled()) {
-                markdown.append("_Stopped by user._\n\n");
-            }
-
-            List<String> stats = new ArrayList<>();
-            if (message.getCompletionTokens() != null) {
-                stats.add(message.getCompletionTokens() + " tokens");
-            }
-            if (message.getTokensPerSec() != null) {
-                stats.add(message.getTokensPerSec() + " tok/s");
-            }
-            if (message.getLatencyMs() != null) {
-                stats.add(message.getLatencyMs() + " ms");
-            }
-            if (!stats.isEmpty()) {
-                markdown.append("<sub>").append(String.join(" · ", stats)).append("</sub>\n\n");
-            }
-        }
-
-        return new ChatExport(fileName(chat.getTitle()), markdown.toString());
     }
 
     /** Streams a reply for an already-built prompt and persists the result. */
@@ -506,23 +483,59 @@ public class ChatService {
         return ServerSentEvent.<ChatStreamEvent>builder().event(event).data(data).build();
     }
 
+    /** Builds the prompt for one turn: web results first, then local passages, both after the system prompt. */
+    Retrieval buildRetrieval(List<Map<String, Object>> prompt, String question,
+                             boolean useDocuments, boolean useWebSearch) {
+        Retrieval retrieval = withWebSearch(prompt, question, useWebSearch);
+        return withRetrieval(retrieval.prompt(), question, useDocuments, retrieval.sources());
+    }
+
+    /** Adds web results as a system block; a failed search leaves the prompt exactly as it was. */
+    Retrieval withWebSearch(List<Map<String, Object>> prompt, String question, boolean enabled) {
+        if (!enabled) {
+            return new Retrieval(prompt, List.of());
+        }
+        return webSearch.contextFor(question)
+                .map(context -> {
+                    List<Map<String, Object>> enriched = insertSystemBlock(prompt, context.text());
+                    List<MessageSource> sources = context.results().stream()
+                            .map(result -> new MessageSource(result.url(), 0, 0))
+                            .toList();
+                    return new Retrieval(enriched, sources);
+                })
+                .orElse(new Retrieval(prompt, List.of()));
+    }
+
     /**
      * Puts the passages closest to the question in front of the conversation, directly after the
      * chat's own system prompt so the user's instructions keep priority. Nothing indexed, nothing
      * relevant, or an embedding model that is down all leave the prompt exactly as it was.
      */
     Retrieval withRetrieval(List<Map<String, Object>> prompt, String question) {
+        return withRetrieval(prompt, question, true, List.of());
+    }
+
+    Retrieval withRetrieval(List<Map<String, Object>> prompt, String question, boolean enabled,
+                            List<MessageSource> existingSources) {
+        if (!enabled) {
+            return new Retrieval(prompt, existingSources);
+        }
         return rag.contextFor(question)
                 .map(context -> {
-                    List<Map<String, Object>> enriched = new ArrayList<>(prompt);
-                    int at = !enriched.isEmpty() && "system".equals(enriched.getFirst().get("role")) ? 1 : 0;
-                    enriched.add(at, Map.of("role", "system", "content", context.text()));
-                    List<MessageSource> sources = context.snippets().stream()
-                            .map(snippet -> new MessageSource(snippet.path(), snippet.ordinal(), snippet.score()))
-                            .toList();
-                    return new Retrieval(enriched, sources);
+                    List<Map<String, Object>> enriched = insertSystemBlock(prompt, context.text());
+                    List<MessageSource> sources = new ArrayList<>(existingSources);
+                    context.snippets().forEach(snippet ->
+                            sources.add(new MessageSource(snippet.path(), snippet.ordinal(), snippet.score())));
+                    return new Retrieval(enriched, List.copyOf(sources));
                 })
-                .orElse(new Retrieval(prompt, List.of()));
+                .orElse(new Retrieval(prompt, existingSources));
+    }
+
+    private static List<Map<String, Object>> insertSystemBlock(List<Map<String, Object>> prompt, String text) {
+        List<Map<String, Object>> enriched = new ArrayList<>(prompt);
+        int at = !enriched.isEmpty() && "system".equals(enriched.getFirst().get("role")) ? 1 : 0;
+        enriched.add(at, Map.of("role", "system", "content", text));
+        return enriched;
     }
 
     /** A prompt for one turn, and the files retrieval contributed to it (recorded with the reply). */
@@ -574,19 +587,6 @@ public class ChatService {
     private static String titleFrom(String content) {
         String compact = content.strip().replaceAll("\\s+", " ");
         return compact.length() <= TITLE_LIMIT ? compact : compact.substring(0, TITLE_LIMIT) + "…";
-    }
-
-    private static String fileName(String title) {
-        String base = title == null ? "" : title
-                .replaceAll("[^A-Za-z0-9._-]+", "-")
-                .replaceAll("^-+|-+$", "");
-        if (base.isBlank()) {
-            base = "chat";
-        }
-        if (base.length() > 60) {
-            base = base.substring(0, 60);
-        }
-        return base + ".md";
     }
 
     private static String blankToNull(String value) {

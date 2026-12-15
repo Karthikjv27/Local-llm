@@ -2,6 +2,8 @@ package com.localllm.locie.rag;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -38,6 +40,10 @@ public class RagDocument {
 
     @Column(name = "chunk_count", nullable = false)
     private int chunkCount;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, columnDefinition = "text")
+    private RagDocumentSource source = RagDocumentSource.FOLDER;
 
     @Column(name = "indexed_at", nullable = false)
     private Instant indexedAt;

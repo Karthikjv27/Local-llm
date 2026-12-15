@@ -10,7 +10,8 @@ public record RagDocumentView(
         String title,
         long sizeBytes,
         int chunks,
-        Instant indexedAt) {
+        Instant indexedAt,
+        RagDocumentSource source) {
 
     static RagDocumentView from(RagDocument document) {
         return new RagDocumentView(
@@ -19,6 +20,7 @@ public record RagDocumentView(
                 document.getTitle(),
                 document.getSizeBytes(),
                 document.getChunkCount(),
-                document.getIndexedAt());
+                document.getIndexedAt(),
+                document.getSource() == null ? RagDocumentSource.FOLDER : document.getSource());
     }
 }

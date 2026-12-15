@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import type { ChatDetail } from '../api/types'
+import type { ChatDetail, ToolCall } from '../api/types'
 import { Button } from '../ui/Button'
 import { MarkdownText } from './MarkdownText'
 import { MessageRow } from './MessageRow'
@@ -8,11 +8,23 @@ interface ChatViewProps {
   detail: ChatDetail | null
   streaming: boolean
   streamText: string
+  toolsBusy: boolean
   onStart: () => void
   onRegenerate: () => void
+  onApproveTool: (call: ToolCall) => void
+  onDenyTool: (call: ToolCall) => void
 }
 
-export function ChatView({ detail, streaming, streamText, onStart, onRegenerate }: ChatViewProps) {
+export function ChatView({
+  detail,
+  streaming,
+  streamText,
+  toolsBusy,
+  onStart,
+  onRegenerate,
+  onApproveTool,
+  onDenyTool,
+}: ChatViewProps) {
   const bottom = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -46,6 +58,7 @@ export function ChatView({ detail, streaming, streamText, onStart, onRegenerate 
   }
 
   const lastIndex = detail.messages.length - 1
+  const toolCalls = detail.toolCalls ?? []
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -60,8 +73,12 @@ export function ChatView({ detail, streaming, streamText, onStart, onRegenerate 
           <MessageRow
             key={message.id}
             message={message}
-            canRegenerate={!streaming && message.role === 'ASSISTANT' && index === lastIndex}
+            toolCalls={toolCalls.filter((call) => call.messageId === message.id)}
+            canRegenerate={!streaming && !toolsBusy && message.role === 'ASSISTANT' && index === lastIndex}
             onRegenerate={onRegenerate}
+            toolsBusy={streaming || toolsBusy}
+            onApproveTool={onApproveTool}
+            onDenyTool={onDenyTool}
           />
         ))}
 

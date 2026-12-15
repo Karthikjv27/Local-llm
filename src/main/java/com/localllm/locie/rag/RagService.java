@@ -144,6 +144,7 @@ public class RagService {
             if (document == null) {
                 document = new RagDocument();
                 document.setPath(path);
+                document.setSource(RagDocumentSource.FOLDER);
                 added++;
             } else {
                 updated++;
@@ -208,11 +209,48 @@ public class RagService {
     }
 
     @Transactional
-    public void delete(UUID documentId) {
+    public RagDocumentView delete(UUID documentId) {
         RagDocument document = documents.findById(documentId)
                 .orElseThrow(() -> new IllegalArgumentException("Document " + documentId + " is not indexed"));
+        RagDocumentView removed = RagDocumentView.from(document);
         chunks.deleteByDocumentId(documentId);
         documents.delete(document);
+        return removed;
+    }
+
+    /**
+     * Indexes the extracted text of one uploaded file. The stored path is unique per upload, so
+     * this always writes a fresh document row.
+     */
+    @Transactional
+    public RagDocumentView indexUpload(String path, String title, String content, long sizeBytes) {
+        List<String> pieces = RagChunker.split(content, chunkSize, overlap);
+        if (pieces.isEmpty()) {
+            throw new IllegalArgumentException("No readable text found in " + title);
+        }
+        List<float[]> vectors = embedAll(pieces);
+
+        RagDocument document = new RagDocument();
+        document.setPath(path);
+        document.setTitle(title);
+        document.setSource(RagDocumentSource.UPLOAD);
+        document.setContentHash(sha256(content));
+        document.setSizeBytes(sizeBytes);
+        document.setChunkCount(pieces.size());
+        document.setIndexedAt(java.time.Instant.now());
+        documents.saveAndFlush(document);
+
+        for (int ordinal = 0; ordinal < pieces.size(); ordinal++) {
+            RagChunk chunk = new RagChunk();
+            chunk.setDocument(document);
+            chunk.setOrdinal(ordinal);
+            chunk.setContent(pieces.get(ordinal));
+            chunk.setEmbedding(serialize(vectors.get(ordinal)));
+            chunks.save(chunk);
+        }
+        chunks.flush();
+        log.info("indexed upload {}: {} chunks", title, pieces.size());
+        return RagDocumentView.from(document);
     }
 
     /** The passages closest to the question, best first. */
