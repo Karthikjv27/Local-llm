@@ -34,12 +34,15 @@ public class AuthService {
     private final UserRepository users;
     private final PasswordEncoder encoder;
     private final AuthenticationManager authenticationManager;
+    private final CurrentUser currentUser;
     private final SecurityContextRepository contextRepository = new HttpSessionSecurityContextRepository();
 
-    public AuthService(UserRepository users, PasswordEncoder encoder, AuthenticationManager authenticationManager) {
+    public AuthService(UserRepository users, PasswordEncoder encoder, AuthenticationManager authenticationManager,
+                       CurrentUser currentUser) {
         this.users = users;
         this.encoder = encoder;
         this.authenticationManager = authenticationManager;
+        this.currentUser = currentUser;
     }
 
     @Transactional(readOnly = true)
@@ -82,6 +85,22 @@ public class AuthService {
         }
         signIn(authentication, httpRequest, httpResponse);
         return new AuthStatus(true, false, authentication.getName());
+    }
+
+    /** Changes the signed-in account's password after checking the current one. */
+    @Transactional
+    public void changePassword(String currentPassword, String nextPassword) {
+        User user = users.findByUsername(currentUser.username())
+                .orElseThrow(() -> new IllegalArgumentException("This account no longer exists"));
+        if (currentPassword == null || !encoder.matches(currentPassword, user.getPasswordHash())) {
+            throw new IllegalArgumentException("The current password is wrong");
+        }
+        validatePassword(nextPassword);
+        if (encoder.matches(nextPassword, user.getPasswordHash())) {
+            throw new IllegalArgumentException("The new password must be different from the current one");
+        }
+        user.setPasswordHash(encoder.encode(nextPassword));
+        users.saveAndFlush(user);
     }
 
     public void logout(HttpServletRequest request) {

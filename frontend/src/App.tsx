@@ -569,6 +569,7 @@ export default function App() {
         onUpload={uploadFile}
         onDeleteDocument={deleteDocument}
         onIndexFolder={indexFolder}
+        onChangePassword={api.account.changePassword}
         onLogout={() => void logout()}
       />
     </div>

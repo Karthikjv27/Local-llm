@@ -18,6 +18,7 @@ interface SettingsPanelProps {
   onUpload: (file: File) => Promise<RagDocument>
   onDeleteDocument: (id: string) => Promise<void>
   onIndexFolder: (path: string) => Promise<RagIndexResult>
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>
   onLogout: () => void
 }
 
@@ -74,6 +75,7 @@ export function SettingsPanel({
   onUpload,
   onDeleteDocument,
   onIndexFolder,
+  onChangePassword,
   onLogout,
 }: SettingsPanelProps) {
   const [theme, setTheme] = useState<Theme>('SYSTEM')
@@ -88,6 +90,10 @@ export function SettingsPanel({
   const [uploading, setUploading] = useState(false)
   const [folder, setFolder] = useState('')
   const [indexing, setIndexing] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [changingPassword, setChangingPassword] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const wasOpen = useRef(false)
 
@@ -101,6 +107,9 @@ export function SettingsPanel({
       setDocumentsEnabled(settings.documentsEnabled)
       setWebSearchEnabled(settings.webSearchEnabled)
       setToolsEnabled(settings.toolsEnabled)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
       setError(null)
       setNotice(null)
     }
@@ -159,6 +168,23 @@ export function SettingsPanel({
       setNotice(`Removed ${document.title}.`)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not remove the document')
+    }
+  }
+
+  const changePassword = async () => {
+    setChangingPassword(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await onChangePassword(currentPassword, newPassword)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setNotice('Password changed.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not change the password')
+    } finally {
+      setChangingPassword(false)
     }
   }
 
@@ -358,6 +384,81 @@ export function SettingsPanel({
             <Button size="sm" variant="outline" onClick={onLogout}>
               Log out
             </Button>
+
+            <form
+              className="space-y-3 border-t border-rule pt-3"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (newPassword !== confirmPassword) {
+                  setError('The two new passwords do not match.')
+                  setNotice(null)
+                  return
+                }
+                void changePassword()
+              }}
+            >
+              <h4 className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted">Change password</h4>
+              <div>
+                <label
+                  htmlFor="settings-current-password"
+                  className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted"
+                >
+                  Current password
+                </label>
+                <TextInput
+                  id="settings-current-password"
+                  className="mt-1"
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="settings-new-password"
+                  className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted"
+                >
+                  New password
+                </label>
+                <TextInput
+                  id="settings-new-password"
+                  className="mt-1"
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  required
+                />
+                <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.08em] text-muted">8 to 128 characters</p>
+              </div>
+              <div>
+                <label
+                  htmlFor="settings-confirm-password"
+                  className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted"
+                >
+                  Confirm new password
+                </label>
+                <TextInput
+                  id="settings-confirm-password"
+                  className="mt-1"
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  required
+                />
+              </div>
+              <Button
+                type="submit"
+                size="sm"
+                variant="outline"
+                disabled={changingPassword || !currentPassword || !newPassword || !confirmPassword}
+              >
+                {changingPassword ? 'Changing…' : 'Change password'}
+              </Button>
+            </form>
           </Section>
         </div>
 

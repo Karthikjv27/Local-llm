@@ -616,6 +616,14 @@ VITE_API_TARGET=http://localhost:8081 npm run dev
 
 On a memory-tight machine, cap the build JVM: `MAVEN_OPTS="-Xmx640m" ./mvnw test`.
 
+### Forgot the password
+
+There is one local account and no email, so recovery runs on the machine that runs Locie.
+Run `reset-password.cmd` (Windows) or `./reset-password.sh` (Linux, macOS) from the project
+folder, or `java -jar target/locie-0.0.1-SNAPSHOT.jar --reset-password`. The tool asks for the
+new password twice (or reads `LOCIE_NEW_PASSWORD`), stores a fresh BCrypt hash, and prints the
+account name. A signed-in user can also change the password in Settings → Account.
+
 ---
 
 ## 11. Measured behaviour

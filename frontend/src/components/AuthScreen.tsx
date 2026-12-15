@@ -124,6 +124,15 @@ export function AuthScreen({ mode, onSuccess }: AuthScreenProps) {
             {busy ? 'Working…' : setup ? 'Create account and sign in' : 'Sign in'}
           </Button>
         </form>
+
+        {!setup && (
+          <p className="mt-6 border-t border-rule pt-3 text-[11px] leading-relaxed text-muted">
+            Forgot the password? On this computer, open the Locie folder and run{' '}
+            <span className="font-mono text-ink">reset-password.cmd</span> (Windows) or{' '}
+            <span className="font-mono text-ink">reset-password.sh</span> (Linux, macOS). It sets a new
+            password for this account.
+          </p>
+        )}
       </div>
     </div>
   )

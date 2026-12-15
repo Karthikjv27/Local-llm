@@ -61,6 +61,18 @@ async function sendEmpty(url: string, method: string): Promise<void> {
   }
 }
 
+/** Sends a JSON body and expects no body back (204). */
+async function sendJsonNoContent(url: string, method: string, body: unknown): Promise<void> {
+  const response = await fetch(url, {
+    method,
+    headers: writeHeaders(true),
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    throw await problemOf(response)
+  }
+}
+
 function filenameFrom(response: Response, fallback: string): string {
   const disposition = response.headers.get('Content-Disposition') ?? ''
   const extended = disposition.match(/filename\*=UTF-8''([^;]+)/i)
@@ -83,6 +95,11 @@ export const api = {
     login: (username: string, password: string) =>
       sendJson<AuthStatus>('/api/auth/login', 'POST', { username, password }),
     logout: () => sendEmpty('/api/auth/logout', 'POST'),
+  },
+
+  account: {
+    changePassword: (currentPassword: string, newPassword: string) =>
+      sendJsonNoContent('/api/account/password', 'PUT', { currentPassword, newPassword }),
   },
 
   settings: {

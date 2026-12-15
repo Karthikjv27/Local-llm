@@ -28,6 +28,8 @@ Single local account protects the instance. Data stays shared, like AnythingLLM 
 3. `POST /api/auth/login {username, password}` -> `AuthenticationManager` checks the hash, then a new session is created and the security context is saved (fixation safe).
 4. `POST /api/auth/logout` -> clears the context and invalidates the session.
 5. All `/api/**` except `/api/auth/**` and `/api/health` require an authenticated session. Missing session -> 401 problem detail.
+6. `PUT /api/account/password {currentPassword, newPassword}` -> signed-in only; checks the current password, the 8–128 rule, and that the new one differs, then stores a new BCrypt hash. Lives in `AccountController` so it is not inside the open `/api/auth/**` paths.
+7. Forgot password: `java -jar locie.jar --reset-password` (`PasswordResetCli`, no Spring, no session). Reads the DB settings from `application-local.properties` / `DB_*` env, reads the new password from the terminal twice (or `LOCIE_NEW_PASSWORD`), validates it with the same rule, and updates the single account's hash. Wrappers: `reset-password.cmd` / `reset-password.sh`. Whoever can run commands on this machine already owns the local data, so the machine itself is the proof; the login screen tells the user the command.
 
 **Security**:
 - Session cookie (`JSESSIONID`), `HttpOnly`, `SameSite=Lax`; no token in localStorage.
