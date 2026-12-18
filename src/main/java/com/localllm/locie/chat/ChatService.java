@@ -5,6 +5,8 @@ import com.localllm.locie.common.MessageNotFoundException;
 import com.localllm.locie.model.LlmProvider;
 import com.localllm.locie.rag.RagService;
 import com.localllm.locie.search.WebSearchService;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
@@ -35,6 +37,7 @@ public class ChatService {
     private static final int TITLE_LIMIT = 60;
     private static final int TOOL_OUTPUT_LIMIT = 4_000;
     private static final String DEFAULT_TITLE = "New chat";
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final ChatRepository chats;
     private final MessageRepository messages;
@@ -303,6 +306,59 @@ public class ChatService {
         return stream(chat, chat.getModel(), prompt, List.of(), List.of());
     }
 
+    /**
+     * Reads a tool call that a model printed as plain text: {@code {"name": "run_command",
+     * "arguments": {"command_id": "tasklist"}}}, optionally inside a fenced code block. Returns
+     * null when the text is an ordinary answer or a different kind of JSON.
+     */
+    static LlmProvider.ToolCall parseTextToolCall(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String text = raw.strip();
+        if (text.startsWith("```")) {
+            int newline = text.indexOf('\n');
+            if (newline < 0) {
+                return null;
+            }
+            text = text.substring(newline + 1).strip();
+            if (text.endsWith("```")) {
+                text = text.substring(0, text.length() - 3).strip();
+            }
+        }
+        if (!text.startsWith("{") || !text.endsWith("}")) {
+            return null;
+        }
+        try {
+            JsonNode root = JSON.readTree(text);
+            JsonNode function = root.has("function") ? root.path("function") : root;
+            String name = function.path("name").asText("");
+            if (!ToolRunner.TOOL_NAME.equals(name)) {
+                return null;
+            }
+            JsonNode arguments = function.path("arguments");
+            if (arguments.isTextual()) {
+                arguments = JSON.readTree(arguments.asText());
+            }
+            if (!arguments.isObject()) {
+                return null;
+            }
+            String commandId = arguments.path("command_id").asText("").strip();
+            if (commandId.isEmpty()) {
+                return null;
+            }
+            Map<String, Object> parsed = new java.util.LinkedHashMap<>();
+            parsed.put("command_id", commandId);
+            JsonNode args = arguments.path("args");
+            if (args.isTextual() && !args.asText().isBlank()) {
+                parsed.put("args", args.asText());
+            }
+            return new LlmProvider.ToolCall(name, parsed);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
     private static Map<String, Object> toolRequestMessage(ToolCall call) {
         Map<String, Object> arguments = new java.util.LinkedHashMap<>();
         arguments.put("command_id", call.getCommandId());
@@ -350,6 +406,11 @@ public class ChatService {
             // are collected from every chunk instead of only the done one.
             AtomicReference<List<LlmProvider.ToolCall>> proposed = new AtomicReference<>(List.of());
             AtomicBoolean saved = new AtomicBoolean(false);
+            // Small local models often write a tool call as plain JSON text instead of Ollama's
+            // native tool_calls frame. While tools are offered, text that could be such a call is
+            // held back and only sent (or turned into a proposal card) once the reply ends.
+            AtomicBoolean holding = new AtomicBoolean(!tools.isEmpty());
+            AtomicBoolean wasToolCall = new AtomicBoolean(false);
             long startedAt = System.nanoTime();
 
             return llm.stream(model, prompt, tools)
@@ -370,6 +431,14 @@ public class ChatService {
                             return null;
                         }
                         answer.append(text);
+                        if (holding.get()) {
+                            String lead = answer.toString().stripLeading();
+                            if (lead.isEmpty() || lead.startsWith("{") || lead.startsWith("```")) {
+                                return null;
+                            }
+                            holding.set(false);
+                            return sse("token", ChatStreamEvent.token(answer.toString()));
+                        }
                         return sse("token", ChatStreamEvent.token(text));
                     })
                     .publishOn(Schedulers.boundedElastic())
@@ -377,11 +446,25 @@ public class ChatService {
                         if (!saved.compareAndSet(false, true)) {
                             return Flux.empty();
                         }
+                        List<ServerSentEvent<ChatStreamEvent>> events = new ArrayList<>();
+                        boolean heldBack = holding.getAndSet(false);
+                        if (!registration.stopped() && !tools.isEmpty() && proposed.get().isEmpty()) {
+                            LlmProvider.ToolCall textCall = parseTextToolCall(answer.toString());
+                            if (textCall != null) {
+                                proposed.set(List.of(textCall));
+                                wasToolCall.set(true);
+                                // The proposal card takes the place of the raw JSON text.
+                                answer.setLength(0);
+                            }
+                        }
                         MessageView stored = registration.stopped()
                                 ? persistStopped(chat, model, answer.toString(), sources)
                                 : persistAnswer(chat, model, answer.toString(), finalChunk.get(), startedAt, sources);
 
-                        List<ServerSentEvent<ChatStreamEvent>> events = new ArrayList<>();
+                        if (heldBack && !wasToolCall.get() && !registration.stopped()
+                                && !answer.isEmpty()) {
+                            events.add(sse("token", ChatStreamEvent.token(answer.toString())));
+                        }
                         if (!registration.stopped() && !proposed.get().isEmpty()) {
                             // Recorded before the user sees them, so a refresh cannot lose a proposal.
                             toolCalls.record(chat, stored.id(), proposed.get()).stream()

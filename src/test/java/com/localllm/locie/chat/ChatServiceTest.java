@@ -173,6 +173,22 @@ class ChatServiceTest {
         verify(webSearch, never()).contextFor(any());
     }
 
+    @Test
+    void textFormToolCallIsParsedAndOtherJsonIsNot() {
+        assertThat(ChatService.parseTextToolCall(
+                "{\"name\": \"run_command\", \"arguments\": {\"command_id\": \"tasklist\", \"args\": {}}}"))
+                .isEqualTo(new LlmProvider.ToolCall("run_command", Map.of("command_id", "tasklist")));
+        assertThat(ChatService.parseTextToolCall(
+                "```json\n{\"name\":\"run_command\",\"arguments\":{\"command_id\":\"ollama-show\",\"args\":\"llama3:latest\"}}\n```"))
+                .isEqualTo(new LlmProvider.ToolCall(
+                        "run_command", Map.of("command_id", "ollama-show", "args", "llama3:latest")));
+        assertThat(ChatService.parseTextToolCall("{\"name\":\"other_tool\",\"arguments\":{\"command_id\":\"tasklist\"}}"))
+                .isNull();
+        assertThat(ChatService.parseTextToolCall("{\"name\":\"run_command\",\"arguments\":{}}")).isNull();
+        assertThat(ChatService.parseTextToolCall("{\"answer\": 42}")).isNull();
+        assertThat(ChatService.parseTextToolCall("plain answer")).isNull();
+    }
+
     private Message message(int seq, MessageRole role) {
         Message message = new Message();
         message.setId(UUID.randomUUID());
